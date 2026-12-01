@@ -91,7 +91,7 @@ Status: **Done** (in the code and tested), **Planned** (milestone noted), **Open
 - [ ] Postgres not reachable from the internet. The app uses a database user without DDL rights, and migrations use a separate user. (Both set up by `deploy/compose.yaml`.)
 - [ ] Secrets (DB password, JWT key, payment keys) set on the server only, never in git; know how to rotate each.
 - [ ] Live payment keys only in production; test keys everywhere else.
-- [ ] Daily database backups stored off the VM, **and a restore tested once** (`deploy/README.md`, "Backups"): bucket with lifecycle and lock rules, age private key in two places off the VM, monitor set up, first manual backup uploaded, restore drill passed. Restore drills (repeat every three months): _none yet_.
+- [ ] Daily database backups stored off the VM, **and a restore tested once** (`deploy/README.md`, "Backups"): bucket with lifecycle and lock rules, age private key in two places off the VM, monitor set up, first manual backup uploaded, restore drill passed. Restore drills (repeat every three months): _none yet_. **Not set up yet:** production has run since 2026-12-01 on the API hostname only, without backups (README, "Starting before backups are set up"); no switch-over to real customers until this box is ticked.
 - [ ] OS and container image updates on a schedule.
 - [ ] `make seed` refuses to run (`APP_ENV=production`).
 - [ ] `TRUSTED_PROXIES` set to the reverse proxy so rate limits see real client IPs. With the tunnel that is the `tunnel` container's fixed address, `172.28.10.10` (`deploy/compose.yaml`); check an admin login is logged with your real IP, not `172.28.10.x`.
