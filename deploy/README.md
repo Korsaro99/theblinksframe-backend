@@ -138,6 +138,12 @@ It builds with the browser's API address `https://api.theblinksframes.com`, push
 npm run release:publish
 ```
 
+Pushing needs a GitHub token with `write:packages` on the Mac. If a push fails with
+`error from registry: denied`, the saved login has expired or can only read: log in again. In
+Claude Code's `!` prompt, which can't ask for a hidden password, copy the token and run
+`pbpaste | docker login ghcr.io -u Korsaro99 --password-stdin && pbcopy </dev/null` (the last
+part empties the clipboard).
+
 Both refuse to run on uncommitted changes, since the tag is the commit, and both build for the
 VM's x86 CPU (`linux/amd64`) while compiling natively on the Mac.
 
@@ -161,6 +167,17 @@ Copy them again whenever they change. If Docker on the VM isn't logged in to `gh
 ```bash
 sudo docker login ghcr.io -u Korsaro99
 ```
+
+It must be `sudo docker login`: `sudo docker` reads root's saved logins, not the `ubuntu` user's.
+Check it the way compose will pull (use your tag):
+
+```bash
+sudo docker pull ghcr.io/korsaro99/theblinksframe-backend:<backend commit>
+```
+
+If a plain `docker login` left a copy under the `ubuntu` user too, `docker logout ghcr.io` removes
+it: one saved token is easier to keep track of than two. The VM's token only reads, so a break-in
+on the VM can't push a fake image under your name; the `write:packages` token stays on the Mac.
 
 ### Create the tunnel
 
@@ -188,7 +205,9 @@ The site's two hostnames stay on the demo until "Switch over from the demo".
 
 Write `.env` without any secret appearing on screen or in your shell history. `umask 077` makes
 the file readable by you alone (the same as `chmod 600`). Put in the two tags from "Publish the
-images":
+images". This command **creates** `.env` (`>` replaces the file), so run it first and once. If
+`.env` already exists, change `>` to `>>` and leave out the two `echo` parts for the tags it
+already has; otherwise you lose the tunnel token and anything else in it:
 
 ```bash
 cd ~/the-blinks/prod && (umask 077; { echo "BACKEND_TAG=<backend commit>"; echo "WEB_TAG=<frontend commit>"; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"; printf 'APP_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)"; printf 'JWT_SECRET=%s\n' "$(openssl rand -base64 48)"; } > .env)
@@ -204,10 +223,26 @@ cd ~/the-blinks/prod && (umask 077; printf 'TUNNEL_TOKEN=%s\n' "$(sudo docker ru
 
 The API creates the first OWNER from `OWNER_BOOTSTRAP_*` when there is none. `read -s` keeps the
 password off the screen. Use a long passphrase without `'` in it (the quotes stop compose from
-reading a `$` in it as a variable):
+reading a `$` in it as a variable). Type the phone as you'd dial it in Ghana, `0` and 9 digits
+(`0241234567`), or with its country code (`+233241234567`); `phone.Normalise` rejects anything
+else, such as the number without its leading `0`:
 
 ```bash
-cd ~/the-blinks/prod && read -r -p 'Owner name: ' n && read -r -p 'Owner phone: ' p && read -rs -p 'Owner password (12 to 72 characters): ' pw && echo && (umask 077; printf "OWNER_BOOTSTRAP_NAME=%s\nOWNER_BOOTSTRAP_PHONE=%s\nOWNER_BOOTSTRAP_PASSWORD='%s'\n" "$n" "$p" "$pw" >> .env) && unset pw
+cd ~/the-blinks/prod && read -r -p 'Owner name: ' n && read -r -p 'Owner phone (e.g. 0241234567): ' p && read -rs -p 'Owner password (12 to 72 characters): ' pw && echo && (umask 077; printf "OWNER_BOOTSTRAP_NAME=%s\nOWNER_BOOTSTRAP_PHONE=%s\nOWNER_BOOTSTRAP_PASSWORD='%s'\n" "$n" "$p" "$pw" >> .env) && unset pw
+```
+
+If the API then restarts in a loop with `OWNER_BOOTSTRAP_PHONE: not a valid phone number` in its
+log, look at the number's shape without showing it (zeros stay `0`, other digits become `9`, and
+the line should end in a plain `$`): a good one prints `OWNER_BOOTSTRAP_PHONE=0999999999$`.
+
+```bash
+grep '^OWNER_BOOTSTRAP_PHONE=' .env | sed 's/[1-9]/9/g' | cat -A
+```
+
+To fix it, replace the line, then start again:
+
+```bash
+sed -i '/^OWNER_BOOTSTRAP_PHONE=/d' .env && read -r -p 'Owner phone (e.g. 0241234567): ' p && (umask 077; printf 'OWNER_BOOTSTRAP_PHONE=%s\n' "$p" >> .env)
 ```
 
 ### Backup settings
@@ -219,6 +254,36 @@ Check the file: these should print `16` (`17` with `BACKUP_PING_URL`) and `-rw--
 ```bash
 cd ~/the-blinks/prod && grep -c '=.' .env && ls -l .env | cut -c1-10
 ```
+
+To list the names in `.env` without their values (each should appear once; with a name twice,
+the later line wins): `cut -d= -f1 .env | sort | uniq -c`.
+
+### Starting before backups are set up (rehearsal only)
+
+Production first started this way on 2026-12-01. It is fine while the site is still the demo and
+production only serves the API hostname with no real customers, but **set up backups before
+"Switch over from the demo"**: until then the database exists only on the VM's disk.
+
+Compose checks every `${…:?}` in `compose.yaml`, even for services you don't start, so the backup
+settings must have a value. Generate the backup login's password for real (Postgres creates
+`blinks_backup` with it on its very first start, so there's nothing to fix later) and give the
+bucket settings a placeholder. A setting that is present but empty fails the check too, so this
+removes empty lines first and only adds what's missing:
+
+```bash
+cd ~/the-blinks/prod && for k in BACKUP_AGE_RECIPIENT BACKUP_BUCKET BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do sed -i "/^$k=\$/d" .env; grep -q "^$k=." .env || echo "$k=NOT_SET_UP" >> .env; done; grep -q '^BACKUP_DB_PASSWORD=.' .env || (umask 077; printf 'BACKUP_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)" >> .env)
+```
+
+Then **always name the services** in "Start it" and "Releases", leaving out `backup` (a bare
+`up -d` would start it, and it would fail on the placeholders):
+
+```bash
+cd ~/the-blinks/prod && sudo docker compose up -d postgres migrate api web tunnel
+```
+
+When you set up backups: remove the placeholders with `sed -i '/=NOT_SET_UP$/d' .env`, run step 4
+of "Backups → Set up (once)" **without** its `BACKUP_DB_PASSWORD` part (that password is already
+in use), and go back to a plain `sudo docker compose up -d`.
 
 ## Start it
 
@@ -242,6 +307,14 @@ sudo docker compose logs migrate api | tail -20
 
 ```bash
 sudo docker compose logs tunnel | grep -i 'registered tunnel connection'
+```
+
+If `up` stops with `dependency failed to start: container blinks-prod-api-1 is unhealthy`, the API
+is refusing to start, and `web` and `tunnel` wait for it, so nothing is exposed. Its log says why:
+the config check lists every problem at once, then exits (`Restarting (1)` in `ps`):
+
+```bash
+sudo docker compose logs --tail 30 api
 ```
 
 The API logs `created the first OWNER account`, and the tunnel up to four "Registered tunnel
