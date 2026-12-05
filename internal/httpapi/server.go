@@ -32,6 +32,7 @@ type AuthService interface {
 	Authenticate(ctx context.Context, accessToken string) (auth.Principal, error)
 	CSRFToken(sessionID uuid.UUID) string
 	CheckCSRF(sessionID uuid.UUID, token string) bool
+	ChangePassword(ctx context.Context, staffID uuid.UUID, current, next string) error
 }
 
 // Authorizer decides which role may call which route (internal/auth, Casbin).

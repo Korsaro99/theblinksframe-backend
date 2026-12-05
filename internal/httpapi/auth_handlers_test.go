@@ -23,6 +23,8 @@ type fakeAuth struct {
 	role      models.StaffRole
 	sessionID uuid.UUID
 	loggedOut []uuid.UUID
+	// passwordChanged records a successful ChangePassword.
+	passwordChanged bool
 }
 
 const (
@@ -83,6 +85,17 @@ func (f *fakeAuth) Authenticate(_ context.Context, token string) (auth.Principal
 func (f *fakeAuth) CSRFToken(id uuid.UUID) string { return "csrf-" + id.String() }
 
 func (f *fakeAuth) CheckCSRF(id uuid.UUID, token string) bool { return token == f.CSRFToken(id) }
+
+func (f *fakeAuth) ChangePassword(_ context.Context, _ uuid.UUID, current, next string) error {
+	if err := auth.CheckNewPassword(next); err != nil {
+		return err
+	}
+	if current != goodPassword {
+		return auth.ErrWrongPassword
+	}
+	f.passwordChanged = true
+	return nil
+}
 
 type request struct {
 	method, path, body string
@@ -310,6 +323,87 @@ func TestRefresh(t *testing.T) {
 				t.Errorf("refresh cookie = %+v, want %q", c, tt.wantRefresh)
 			}
 		})
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	const path = "/api/v1/auth/password"
+	body := func(current, next string) string {
+		b, _ := json.Marshal(map[string]string{"currentPassword": current, "newPassword": next})
+		return string(b)
+	}
+	tests := []struct {
+		name       string
+		body       string
+		noCSRF     bool
+		wantStatus int
+		wantCode   string
+		wantField  string
+	}{
+		{name: "changes the password and logs out", body: body(goodPassword, "a brand new passphrase"), wantStatus: 204},
+		{name: "needs the CSRF token", body: body(goodPassword, "a brand new passphrase"), noCSRF: true, wantStatus: 403},
+		{name: "wrong current password", body: body("not it", "a brand new passphrase"), wantStatus: 422, wantCode: "WRONG_PASSWORD", wantField: "currentPassword"},
+		{name: "new password too short (spec)", body: body(goodPassword, "short"), wantStatus: 422},
+		{name: "new password with a stray Esc", body: body(goodPassword, "\x1b;a brand new passphrase"), wantStatus: 422, wantCode: "WEAK_PASSWORD", wantField: "newPassword"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fa := &fakeAuth{sessionID: uuid.New()}
+			req := request{method: "POST", path: path, body: tt.body, cookies: map[string]string{accessCookieName: goodAccess}}
+			if !tt.noCSRF {
+				req.csrf = fa.CSRFToken(fa.sessionID)
+			}
+			rec := do(t, fa, req)
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantStatus, rec.Body)
+			}
+			if tt.wantStatus == 204 {
+				if !fa.passwordChanged {
+					t.Error("password not changed")
+				}
+				assertCleared(t, cookiesOf(rec))
+				return
+			}
+			if fa.passwordChanged {
+				t.Error("password changed on a refused request")
+			}
+			if len(cookiesOf(rec)) != 0 {
+				t.Errorf("cookies touched on a refused request: %v", cookiesOf(rec))
+			}
+			if tt.wantCode == "" {
+				return
+			}
+			p := problemOf(t, rec)
+			if p.Code != tt.wantCode || len(p.Errors) != 1 || p.Errors[0].Field != tt.wantField {
+				t.Errorf("problem = %+v, want code %s on %s", p, tt.wantCode, tt.wantField)
+			}
+		})
+	}
+}
+
+// TestChangePasswordRateLimit: wrong current passwords count like failed logins, so a stolen
+// session cannot guess the password faster than the login page allows.
+func TestChangePasswordRateLimit(t *testing.T) {
+	fa := &fakeAuth{sessionID: uuid.New()}
+	router := newTestRouterWith(t, fakePinger{}, fa)
+	send := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/v1/auth/password",
+			strings.NewReader(`{"currentPassword":"a guess","newPassword":"a brand new passphrase"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(csrfHeader, fa.CSRFToken(fa.sessionID))
+		r.AddCookie(&http.Cookie{Name: accessCookieName, Value: goodAccess})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, r)
+		return rec
+	}
+	for i := range 10 {
+		if rec := send(); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("guess %d = %d, want 422; body %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec := send()
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("guess 11 = %d (Retry-After %q), want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }
 

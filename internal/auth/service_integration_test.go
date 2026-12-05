@@ -232,6 +232,81 @@ func TestService(t *testing.T) {
 			t.Fatalf("Authenticate after %v = %v, want ErrInvalidToken", auth.AccessTTL, err)
 		}
 	})
+
+	t.Run("change password checks the current one and logs out every device", func(t *testing.T) {
+		u := addStaff(t, gdb, "Abena", "+233270000002", "", "abena password 1")
+		a := login(t, svc, "0270000002", "abena password 1")
+		b := login(t, svc, "0270000002", "abena password 1")
+
+		err := svc.ChangePassword(ctx, u.ID, "not my password", "abena password 2")
+		if !errors.Is(err, auth.ErrWrongPassword) {
+			t.Fatalf("wrong current password = %v, want ErrWrongPassword", err)
+		}
+		var pe *auth.PasswordError
+		if err := svc.ChangePassword(ctx, u.ID, "abena password 1", "abena password 1"); !errors.As(err, &pe) || pe.Code != "PASSWORD_UNCHANGED" {
+			t.Fatalf("same password = %v, want PASSWORD_UNCHANGED", err)
+		}
+		if err := svc.ChangePassword(ctx, u.ID, "abena password 1", "\x1babena password 2"); !errors.As(err, &pe) || pe.Code != "WEAK_PASSWORD" {
+			t.Fatalf("password with Esc = %v, want WEAK_PASSWORD", err)
+		}
+		mustAuthenticate(t, svc, a.AccessToken) // nothing refused so far changed anything
+
+		if err := svc.ChangePassword(ctx, u.ID, "abena password 1", "abena password 2"); err != nil {
+			t.Fatalf("ChangePassword: %v", err)
+		}
+		for _, s := range []auth.Session{a, b} {
+			assertSessionInvalid(t, svc, s)
+			assertRevoked(t, gdb, s.SessionID, models.RevokePasswordChange)
+		}
+		if _, err := svc.Login(ctx, "0270000002", "abena password 1", auth.ClientInfo{}); !errors.Is(err, auth.ErrInvalidCredentials) {
+			t.Errorf("login with the old password = %v, want ErrInvalidCredentials", err)
+		}
+		mustAuthenticate(t, svc, login(t, svc, "0270000002", "abena password 2").AccessToken)
+
+		// A change checked against a password that has since changed is refused.
+		if err := svc.ChangePassword(ctx, u.ID, "abena password 1", "abena password 3"); !errors.Is(err, auth.ErrWrongPassword) {
+			t.Errorf("change with the old password = %v, want ErrWrongPassword", err)
+		}
+	})
+
+	t.Run("reset password needs no old password and logs out every device", func(t *testing.T) {
+		u := addStaff(t, gdb, "Kofi", "+233270000003", "kofi@theblinks.example", "kofi password 1")
+		sess := login(t, svc, "kofi@theblinks.example", "kofi password 1")
+
+		found, err := svc.FindStaff(ctx, "027 000 0003")
+		if err != nil || found.ID != u.ID {
+			t.Fatalf("FindStaff = %+v, %v; want Kofi", found, err)
+		}
+		if _, err := svc.FindStaff(ctx, "0279999999"); !errors.Is(err, auth.ErrNoSuchStaff) {
+			t.Errorf("FindStaff(unknown) = %v, want ErrNoSuchStaff", err)
+		}
+		var pe *auth.PasswordError
+		if err := svc.ResetPassword(ctx, u.ID, "short"); !errors.As(err, &pe) {
+			t.Errorf("reset to a short password = %v, want a PasswordError", err)
+		}
+		if err := svc.ResetPassword(ctx, uuid.New(), "kofi password 2"); !errors.Is(err, auth.ErrNoSuchStaff) {
+			t.Errorf("reset of an unknown id = %v, want ErrNoSuchStaff", err)
+		}
+
+		if err := svc.ResetPassword(ctx, u.ID, "kofi password 2"); err != nil {
+			t.Fatalf("ResetPassword: %v", err)
+		}
+		assertSessionInvalid(t, svc, sess)
+		assertRevoked(t, gdb, sess.SessionID, models.RevokePasswordChange)
+		mustAuthenticate(t, svc, login(t, svc, "0270000003", "kofi password 2").AccessToken)
+	})
+}
+
+func TestBootstrapOwnerRefusesControlCharacters(t *testing.T) {
+	auth.UseFastHashesForTest(t)
+	gdb := dbtest.Start(t).Open(t)
+	svc := auth.NewService(gdb, []byte("integration-secret-at-least-32-bytes!"), nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	created, err := svc.BootstrapOwner(context.Background(), "Kwame", "+233241234567", "\x1b;a long owner passphrase")
+	var pe *auth.PasswordError
+	if created || !errors.As(err, &pe) {
+		t.Fatalf("BootstrapOwner with Esc = %v, %v; want refused with a PasswordError", created, err)
+	}
 }
 
 func addStaff(t *testing.T, gdb *gorm.DB, name, phone, email, password string) models.StaffUser {

@@ -286,6 +286,11 @@ func (s *Service) BootstrapOwner(ctx context.Context, name, e164Phone, password 
 	if exists, err := hasOwner(db); err != nil || exists {
 		return false, err
 	}
+	// Checked only when an owner is about to be created, so an old value left in the
+	// environment cannot stop the API from starting.
+	if err := CheckNewPassword(password); err != nil {
+		return false, fmt.Errorf("OWNER_BOOTSTRAP_PASSWORD: %w", err)
+	}
 	hash, err := HashPassword(password)
 	if err != nil {
 		return false, err

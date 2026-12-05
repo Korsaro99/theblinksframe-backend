@@ -13,6 +13,7 @@ import (
 
 	"theblinksframe-backend/internal/auth"
 	"theblinksframe-backend/internal/httpapi/gen"
+	"theblinksframe-backend/internal/models"
 )
 
 // TestAuthEndToEnd drives the real router, auth service and database the way the
@@ -95,5 +96,71 @@ func TestAuthEndToEnd(t *testing.T) {
 	jar[accessCookieName] = accessBeforeLogout
 	if rec := send("GET", "/api/v1/auth/me", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("/auth/me with a logged-out token = %d, want 401", rec.Code)
+	}
+}
+
+// TestChangePasswordEndToEnd: changing the password over HTTP ends every session, the old
+// password stops working and the new one logs in.
+func TestChangePasswordEndToEnd(t *testing.T) {
+	api := newAPI(t)
+	hash, err := auth.HashPassword("ama old passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staff := models.StaffUser{Name: "Ama", Phone: "+233270000009", PasswordHash: hash, Role: models.RoleStaff, IsActive: true}
+	if err := testDB.Create(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	loginAs := func(password string) (*httptest.ResponseRecorder, map[string]string, string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/auth/login",
+			strings.NewReader(`{"login":"0270000009","password":"`+password+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		api.router.ServeHTTP(rec, req)
+		jar := map[string]string{}
+		for _, c := range rec.Result().Cookies() {
+			jar[c.Name] = c.Value
+		}
+		var s gen.AuthSession
+		_ = json.Unmarshal(rec.Body.Bytes(), &s)
+		return rec, jar, s.CsrfToken
+	}
+	send := func(method, path, body string, jar map[string]string, csrf string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if csrf != "" {
+			req.Header.Set(csrfHeader, csrf)
+		}
+		req.AddCookie(&http.Cookie{Name: accessCookieName, Value: jar[accessCookieName]})
+		rec := httptest.NewRecorder()
+		api.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec, laptop, csrf := loginAs("ama old passphrase")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login = %d; body %s", rec.Code, rec.Body)
+	}
+	_, phone, _ := loginAs("ama old passphrase")
+
+	rec = send("POST", "/api/v1/auth/password", `{"currentPassword":"ama old passphrase","newPassword":"ama new passphrase"}`, laptop, csrf)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("change password = %d; body %s", rec.Code, rec.Body)
+	}
+	for name, jar := range map[string]map[string]string{"this device": laptop, "another device": phone} {
+		if rec := send("GET", "/api/v1/auth/me", "", jar, ""); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s after the change: /auth/me = %d, want 401", name, rec.Code)
+		}
+	}
+	if rec, _, _ := loginAs("ama old passphrase"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("login with the old password = %d, want 401", rec.Code)
+	}
+	if rec, _, _ := loginAs("ama new passphrase"); rec.Code != http.StatusOK {
+		t.Errorf("login with the new password = %d; body %s", rec.Code, rec.Body)
 	}
 }
