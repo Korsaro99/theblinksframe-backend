@@ -227,8 +227,12 @@ reading a `$` in it as a variable). Type the phone as you'd dial it in Ghana, `0
 (`0241234567`), or with its country code (`+233241234567`); `phone.Normalise` rejects anything
 else, such as the number without its leading `0`:
 
+The password is asked twice, and refused if it holds a control character: on 2026-12-01 a key
+pressed at the hidden prompt put an invisible Escape at the start of the password, which then
+worked from a script but could never be typed in a browser (`docs/PROD-SMOKE-TEST.md`, finding 3).
+
 ```bash
-cd ~/the-blinks/prod && read -r -p 'Owner name: ' n && read -r -p 'Owner phone (e.g. 0241234567): ' p && read -rs -p 'Owner password (12 to 72 characters): ' pw && echo && (umask 077; printf "OWNER_BOOTSTRAP_NAME=%s\nOWNER_BOOTSTRAP_PHONE=%s\nOWNER_BOOTSTRAP_PASSWORD='%s'\n" "$n" "$p" "$pw" >> .env) && unset pw
+cd ~/the-blinks/prod && read -r -p 'Owner name: ' n && read -r -p 'Owner phone (e.g. 0241234567): ' p && read -rs -p 'Owner password (12 to 72 characters): ' pw && echo && read -rs -p 'Same password again: ' pw2 && echo && if [ "$pw" != "$pw2" ]; then echo 'Passwords differ: nothing saved'; elif printf '%s' "$pw" | LC_ALL=C grep -q '[[:cntrl:]]'; then echo 'Contains a control character (a stray key?): nothing saved'; elif [ ${#pw} -lt 12 ] || [ ${#pw} -gt 72 ]; then echo 'Wrong length: nothing saved'; else (umask 077; printf "OWNER_BOOTSTRAP_NAME=%s\nOWNER_BOOTSTRAP_PHONE=%s\nOWNER_BOOTSTRAP_PASSWORD='%s'\n" "$n" "$p" "$pw" >> .env) && echo saved; fi; unset pw pw2
 ```
 
 If the API then restarts in a loop with `OWNER_BOOTSTRAP_PHONE: not a valid phone number` in its
