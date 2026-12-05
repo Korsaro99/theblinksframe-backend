@@ -99,7 +99,8 @@ Status: **Done** (in the code and tested), **Planned** (milestone noted), **Open
 - [ ] `COOKIE_DOMAIN=theblinksframes.com` (the shared parent domain); `COOKIE_SECURE=true`.
 - [ ] `CORS_ALLOWED_ORIGINS=https://theblinksframes.com` only: no `www` (Cloudflare redirects it), no `localhost`.
 - [ ] First start with `OWNER_BOOTSTRAP_*`, then **remove `OWNER_BOOTSTRAP_PASSWORD`** from the server environment (the API logs a warning while it is still set).
-- [ ] Owner's account uses a strong, unique password; know how to revoke all sessions: `UPDATE staff_users SET token_version = token_version + 1 WHERE id = …` (also revoke rows in `auth_sessions` to stop refreshes).
+- [ ] Security headers on the site and the API: HSTS, `X-Content-Type-Options: nosniff`, and a framing rule (`X-Frame-Options: DENY` or CSP `frame-ancestors 'none'`) so `/admin` can't be framed for clickjacking. Missing on 2026-12-02 (`docs/PROD-SMOKE-TEST.md`, finding 7).
+- [ ] Owner's account uses a strong, unique password with no control characters (the first one, 2026-12-01, began with an invisible Escape captured at the hidden prompt, so it could only be used from a script; `docs/PROD-SMOKE-TEST.md`, finding 3); know how to revoke all sessions: `UPDATE staff_users SET token_version = token_version + 1 WHERE id = …` (also revoke rows in `auth_sessions` to stop refreshes).
 
 ## 5. Known limits (fine for the free-tier trial)
 
