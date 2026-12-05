@@ -86,6 +86,54 @@ func (s *Server) Logout(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// ChangePassword implements POST /auth/password.
+func (s *Server) ChangePassword(c *gin.Context) {
+	noStore(c)
+	p, _ := PrincipalFrom(c) // guaranteed by the accessCookie scheme
+	var req gen.ChangePasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		WriteProblem(c, http.StatusBadRequest, "BAD_REQUEST", "The request is not in the expected format.")
+		return
+	}
+
+	// Wrong current passwords share the login limit of the account, so a stolen session
+	// cannot be used to guess the password faster than the login page allows.
+	key := p.Staff.Phone
+	if ok, wait := s.limiter.Begin(c.ClientIP(), key); !ok {
+		c.Header("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		WriteProblem(c, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS",
+			"Too many attempts. Please wait a few minutes and try again.")
+		return
+	}
+
+	err := s.auth.ChangePassword(c.Request.Context(), p.Staff.ID, req.CurrentPassword, req.NewPassword)
+	var weak *auth.PasswordError
+	switch {
+	case err == nil:
+	case errors.Is(err, auth.ErrWrongPassword):
+		// 422, not 401: a 401 would make the frontend refresh the session and retry.
+		WriteProblem(c, http.StatusUnprocessableEntity, "WRONG_PASSWORD", "Your current password is not right.",
+			FieldProblem{Field: "currentPassword", Message: "This is not your current password."})
+		return
+	case errors.As(err, &weak):
+		WriteProblem(c, http.StatusUnprocessableEntity, weak.Code, weak.Message,
+			FieldProblem{Field: "newPassword", Message: weak.Message})
+		return
+	case isAuthFailure(err):
+		s.clearAuthCookies(c)
+		WriteProblem(c, http.StatusUnauthorized, "SESSION_EXPIRED", "Your session has ended. Please log in again.")
+		return
+	default:
+		s.internalError(c, "change password failed", err)
+		return
+	}
+	s.limiter.Succeeded(key)
+	// Every session is revoked, this one included: clear the cookies so the browser
+	// shows the login page.
+	s.clearAuthCookies(c)
+	c.Status(http.StatusNoContent)
+}
+
 // GetMe implements GET /auth/me.
 func (s *Server) GetMe(c *gin.Context) {
 	noStore(c)

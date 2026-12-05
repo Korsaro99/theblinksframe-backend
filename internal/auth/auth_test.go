@@ -35,6 +35,40 @@ func TestPasswords(t *testing.T) {
 	}
 }
 
+func TestCheckNewPassword(t *testing.T) {
+	tests := []struct {
+		name     string
+		password string
+		ok       bool
+	}{
+		{"a phrase of words", "correct horse battery", true},
+		{"exactly 12 bytes", "abcdefghijkl", true},
+		{"exactly 72 bytes", strings.Repeat("a", 72), true},
+		{"accents and emoji", "kɔkɔɔ sunglasses 😎", true},
+		{"11 bytes", "abcdefghijk", false},
+		{"73 bytes", strings.Repeat("a", 73), false},
+		{"empty", "", false},
+		{"stray Esc from a hidden prompt", "\x1b;a long enough phrase", false},
+		{"tab", "correct\thorse battery", false},
+		{"newline", "correct horse battery\n", false},
+		{"DEL", "correct horse battery\x7f", false},
+		{"C1 control character", "correct horse battery\u0085", false},
+		{"invalid UTF-8", "correct horse battery\xff", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckNewPassword(tt.password)
+			if (err == nil) != tt.ok {
+				t.Fatalf("CheckNewPassword(%q) = %v, want ok=%v", tt.password, err, tt.ok)
+			}
+			var pe *PasswordError
+			if err != nil && (!errors.As(err, &pe) || pe.Code != "WEAK_PASSWORD" || pe.Message == "") {
+				t.Errorf("error = %#v, want a WEAK_PASSWORD PasswordError with a message", err)
+			}
+		})
+	}
+}
+
 func TestNormaliseLogin(t *testing.T) {
 	tests := map[string]string{
 		" 024 123 4567 ":       "+233241234567",

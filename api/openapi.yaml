@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: The Blinks API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     REST API for The Blinks storefront and back office. This file is the contract between
     `theblinksframe-backend` and the Angular frontend: change it first, then regenerate both sides.
@@ -131,6 +131,35 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AuthSession' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change your own password
+      description: |
+        Checks the current password, then sets the new one and logs out every device, this one
+        included: the auth cookies are cleared, so log in again with the new password.
+
+        Refused with 422 and the field in `errors`:
+        - `WRONG_PASSWORD`: the current password is not right. These count towards the account's
+          login limit, so repeated guesses get 429 with `Retry-After`.
+        - `WEAK_PASSWORD`: the new password is under 12 characters, over 72 bytes, or contains a
+          control character (often a stray key such as Esc).
+        - `PASSWORD_UNCHANGED`: the new password is the current one.
+      security: [{ accessCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204':
+          description: Password changed; every session ended and the auth cookies cleared.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   # ---------------------------------------------------------------- Public catalogue
   /catalog/products:
@@ -1345,6 +1374,21 @@ components:
           format: password
           minLength: 1
           maxLength: 72
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 72
+        newPassword:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 72
+          description: 12 to 72 bytes, no control characters. Long beats complex; a phrase of a few words is good.
     StaffUser:
       type: object
       required: [id, name, phone, role]

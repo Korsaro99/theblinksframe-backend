@@ -87,30 +87,24 @@ deleted; the orders stay (orders are never deleted).
 
 ## After the run: reset the owner
 
-The run used the owner's password, so change it. There is no change-password endpoint yet, so it
-is the owner reset. Deleting the owner also deletes all its sessions (`ON DELETE CASCADE`), and the
-"done by" on its order events becomes empty (`ON DELETE SET NULL`). On the VM:
+The run used the owner's password, so change it. Deploy an API image with `api reset-password`
+(2026-12-05 or later: `make publish`, then set `BACKEND_TAG` in `.env` on the VM), then on the VM:
 
 ```bash
-cd ~/the-blinks/prod && sudo docker compose exec postgres psql -U blinks -d blinks -c "DELETE FROM staff_users WHERE role = 'OWNER'"
+cd ~/the-blinks/prod && sudo docker compose up -d postgres migrate api web tunnel && sudo docker compose exec api api reset-password 0241234567
 ```
 
-```bash
-cd ~/the-blinks/prod && sed -i '/^OWNER_BOOTSTRAP_/d' .env && read -r -p 'Owner name: ' n && read -r -p 'Owner phone (e.g. 0241234567): ' p && read -rs -p 'Owner password (12 to 72 characters): ' pw && echo && read -rs -p 'Same password again: ' pw2 && echo && if [ "$pw" != "$pw2" ]; then echo 'Passwords differ: nothing saved'; elif printf '%s' "$pw" | LC_ALL=C grep -q '[[:cntrl:]]'; then echo 'Contains a control character (a stray key?): nothing saved'; elif [ ${#pw} -lt 12 ] || [ ${#pw} -gt 72 ]; then echo 'Wrong length: nothing saved'; else (umask 077; printf "OWNER_BOOTSTRAP_NAME=%s\nOWNER_BOOTSTRAP_PHONE=%s\nOWNER_BOOTSTRAP_PASSWORD='%s'\n" "$n" "$p" "$pw" >> .env) && echo saved; fi; unset pw pw2
-```
-
-```bash
-sudo docker compose up -d postgres migrate api web tunnel && sudo docker compose logs --tail 5 api | grep -i owner
-```
-
-Log in at `https://theblinksframes.com/admin` in a browser, then take the password off the disk:
+Use the owner's phone. The command asks for the new password twice without showing it and logs out
+every device, so the smoke test's sessions end too. Log in at `https://theblinksframes.com/admin`
+in a browser, then take the bootstrap values off the disk:
 
 ```bash
 sed -i '/^OWNER_BOOTSTRAP_/d' .env && sudo docker compose up -d postgres migrate api web tunnel
 ```
 
 (Name the services while backups aren't set up; deploy/README.md, "Starting before backups are set
-up".)
+up".) Earlier versions of this page deleted the owner and bootstrapped a new one; don't: it blanks
+"done by" on the owner's order steps.
 
 ## How to run it
 

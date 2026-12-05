@@ -644,11 +644,30 @@ The drill runs step 3's restore command exactly, against a throwaway container.
 | SQL shell (as the owner)            | `sudo docker compose exec postgres psql -U blinks -d blinks` |
 | Pending migrations                  | `sudo docker compose run --rm migrate status --verbose`   |
 | Restart one service                 | `sudo docker compose restart api`                         |
+| Reset a staff password              | `sudo docker compose exec api api reset-password 0241234567` |
 | Stop everything (keeps the data)    | `sudo docker compose down`                                |
 | Check `cloudflared/config.yml`      | `sudo docker run --rm -v "$PWD/cloudflared:/etc/cloudflared:ro" cloudflare/cloudflared:2026.9.1 tunnel --config /etc/cloudflared/config.yml ingress validate` |
 
 After changing `compose.yaml`, `cloudflared/config.yml` or `.env`, run `sudo docker compose up -d`
 (a changed `config.yml` alone needs `sudo docker compose restart tunnel`).
+
+## Resetting a password
+
+Logged-in staff change their own password in the admin (`POST /auth/password`). For a forgotten
+one, run this on the VM with the account's phone number or email; it asks for the new password
+twice without showing it, then logs out every device of that account:
+
+```bash
+cd ~/the-blinks/prod && sudo docker compose exec api api reset-password 0241234567
+```
+
+It needs an API image from 2026-12-05 or later. An older image ignores the words after `api` and
+tries to start a second API, which stops with `address already in use`: deploy a newer image first. Don't pass the password any other way: the command reads it
+from the terminal only, so it stays out of the shell history. If the login page then says "too many
+attempts", wait 15 minutes or `sudo docker compose restart api` (the lockout is kept in memory).
+
+Never reset the owner by deleting the row and bootstrapping again: that blanks "done by" on every
+order step the owner took.
 
 ## Media (photos and videos)
 
